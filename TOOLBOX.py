@@ -133,3 +133,53 @@ def video_id(url: str) -> str:
 #                                               (video id, isComplete, title, folder)
 #                                                VALUES
 #                                               (1,'James','james@pynative.com','2019-03-17',8000)"""
+
+
+def generateTagList(tag):
+    html_content = """
+    <!DOCTYPE html>
+    <html>
+    <head>
+        <meta charset="UTF-8">
+        <title>Dribbble Tag Options</title>
+        <style>
+        body {
+          font-family: Arial, sans-serif;
+          padding: 20px;
+          background: #f5f5f5;
+        }
+    
+        drb-option {
+          display: flex;
+          justify-content: space-between;
+          align-items: center;
+          background: white;
+          padding: 12px 16px;
+          margin-bottom: 8px;
+          border-radius: 6px;
+          border: 1px solid #ddd;
+          cursor: pointer;
+        }
+    
+        drb-option:hover {
+          background: #f0f0f0;
+        }
+    
+        drb-option span {
+          color: #777;
+          font-size: 13px;
+        }
+      </style>
+    </head>
+    <body>
+        <h2>Dribbble Tags</h2>
+     """+tag+"""""
+    </body>
+    </html>
+    """
+    
+    with open("dribbble_tags.html", "w", encoding="utf-8") as file:
+        file.write(html_content)
+    
+    print("Saved: dribbble_tags.html")
+    

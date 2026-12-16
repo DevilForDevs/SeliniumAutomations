@@ -1,17 +1,16 @@
 import os
-import re
 import time
-import urllib.parse
 
 from selenium import webdriver
-from selenium.webdriver.firefox.service import Service
-from selenium.webdriver.firefox.options import Options as FirefoxOptions
 from selenium.webdriver.common.by import By
-from selenium.webdriver.support.ui import WebDriverWait
+from selenium.webdriver.firefox.options import Options as FirefoxOptions
+from selenium.webdriver.firefox.service import Service
 from selenium.webdriver.support import expected_conditions as EC
+from selenium.webdriver.support.ui import WebDriverWait
 from webdriver_manager.firefox import GeckoDriverManager
 
 from TOOLBOX import mixed_url  # Assumed correct
+
 
 def list_firefox_profiles():
     base = os.path.expanduser(r'~\AppData\Roaming\Mozilla\Firefox\Profiles')
@@ -44,7 +43,7 @@ def scrapAllDriveLinks(profile_path: str):
     )
 
     try:
-        driver.get("https://dribbble.com/search/mobile app")
+        driver.get("https://dribbble.com/search/educational mobile app")
         time.sleep(5)  # Allow initial load
 
         last_height = driver.execute_script("return document.documentElement.scrollHeight")

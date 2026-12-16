@@ -1,0 +1,5 @@
+https://hses1-vod-jiol.cdn.hotstar.com/videos/plus/sns/01/1000015358/1574330972493/99daed52f2e660cb26118a9caf1518c9/master-tv.m3u8?hdnea=exp=1797395515~acl=/videos/plus/sns/01/1000015358~ttl=86400~type=free~data=ip=q9wNJia640cxLgTNwYPWiu-userid=uxlN6eYrxubHCdHEU7X6jG4xH90Rp3YibHBwxvBs2eAd-did=d1obiY3YJcMXxdvM9Ohwb5y4hzbtUetskF2MZBC1Ts4b-cc=in-bl=jhs-ctype=episode-de=1-pl=web-ap=26.12.03.0-ut=free-~hmac=034dec51e45b14dd59d82e8757983798f9b9f2446a0e46d294fcc57bab754bff
+
+https://hses1-vod-jiol.cdn.hotstar.com/videos/plus/sns/01/1000015358/1574330972493/99daed52f2e660cb26118a9caf1518c9/media-2/index.m3u8
+
+https://hses1-vod-jiol.cdn.hotstar.com/videos/plus/sns/01/1000015358/1574330972493/99daed52f2e660cb26118a9caf1518c9/media-7/segment-32.ts
