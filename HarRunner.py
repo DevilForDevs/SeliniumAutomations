@@ -206,10 +206,15 @@ class HarEditor(tk.Tk):
         req = self.selected_entry["request"]
 
         try:
+            headers = {
+                h["name"]: h["value"]
+                for h in req.get("headers", [])
+                if not h["name"].startswith(":")
+            }
             response = requests.request(
                 method=req["method"],
                 url=req["url"],
-                headers={h["name"]: h["value"] for h in req.get("headers", [])},
+                headers=headers,
                 data=req.get("postData", {}).get("text"),
                 timeout=20,
             )
@@ -222,15 +227,28 @@ class HarEditor(tk.Tk):
         except Exception as e:
             self.after(
                 0,
-                lambda: self._on_request_error(e)
+                lambda error=e: self._on_request_error(error)
             )
 
     def _on_request_done(self, response):
         self.hide_progress()
 
+        sensitive_headers = {
+            "authorization",
+            "proxy-authorization",
+            "cookie",
+            "set-cookie",
+        }
+        sent_headers = response.request.headers
+        header_log = "\n".join(
+            f"{name}: {'<redacted>' if name.lower() in sensitive_headers else value}"
+            for name, value in sent_headers.items()
+        )
+
         self.output.delete("1.0", tk.END)
         self.output.insert(
             tk.END,
+            f"SENT HEADERS:\n{header_log}\n\n"
             f"STATUS: {response.status_code}\n\n{response.text}"
         )
 

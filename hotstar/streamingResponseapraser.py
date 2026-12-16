@@ -1,15 +1,18 @@
 
 import os
 import json
+import subprocess
+import m3u8
 import requests
-from urllib.parse import urlparse, urlunparse
+from urllib.parse import urlparse, urlunparse,urljoin,urlsplit
+
 import re
 
 
 with open("episodes.json", "r", encoding="utf-8") as file:
       eiposdesList = json.load(file)
       
-episode1Url=eiposdesList[0]["pageUrl"]       
+episode1Url=eiposdesList[10]["pageUrl"]       
 URL = (
     f"https://www.hotstar.com/api/internal/bff{episode1Url}"
 )
@@ -99,47 +102,11 @@ HEADERS = {
 
 
 
+    
 
 def download_playlist(session, url, filename):
-    CDN_HEADERS = {
-    "Accept": "*/*",
-    "Accept-Encoding": "gzip, identity;q=1, *;q=0",
-    "Accept-Language": "en-GB,en-US;q=0.9,en;q=0.8",
-
-    "If-None-Match": '"01943e6a0c88bd38a1c913873d839911:1574332961.263741"',
-    "Range": "bytes=0-1119",
-
-    "Priority": "i",
-
-    "Referer": (
-        url
-    ),
-
-    "Sec-CH-UA": (
-        '"Google Chrome";v="159", '
-        '"Not/A)Brand";v="8", '
-        '"Chromium";v="159"'
-    ),
-    "Sec-CH-UA-Mobile": "?0",
-    "Sec-CH-UA-Platform": '"Windows"',
-
-    "Sec-Fetch-Dest": "video",
-    "Sec-Fetch-Mode": "cors",
-    "Sec-Fetch-Site": "same-origin",
-
-    "User-Agent": (
-        "Mozilla/5.0 (Windows NT 10.0; Win64; x64) "
-        "AppleWebKit/537.36 (KHTML, like Gecko) "
-        "Chrome/159.0.0.0 Safari/537.36"
-    )
-    }
-    
     try:
-        response = session.get(
-            url,
-            headers=CDN_HEADERS,
-            timeout=30
-        )
+        response = session.get(url, timeout=30)
 
         print("Status:", response.status_code)
         print("Content-Type:", response.headers.get("Content-Type"))
@@ -152,9 +119,6 @@ def download_playlist(session, url, filename):
         print("Playlist saved:", filename)
         return True
 
-    except requests.exceptions.HTTPError as error:
-        print("HTTP error:", error)
-
     except requests.exceptions.RequestException as error:
         print("Request failed:", error)
 
@@ -163,6 +127,35 @@ def download_playlist(session, url, filename):
 
     return False
 
+
+def download_mp4(url, filename):
+    command = [
+    "ffmpeg",
+    "-y",
+    "-i", url,
+    filename
+    ]
+    
+    
+
+    try:
+        print("Starting FFmpeg download...")
+
+        result = subprocess.run(command)
+
+        if result.returncode == 0:
+            print("MP4 saved:", filename)
+            return True
+
+        print("FFmpeg failed with code:", result.returncode)
+
+    except FileNotFoundError:
+        print("FFmpeg not found. Add FFmpeg to PATH.")
+
+    except OSError as error:
+        print("Execution error:", error)
+
+    return False
 
 def main():
     with requests.Session() as session:
@@ -179,19 +172,23 @@ def main():
             print("Status:", response.status_code)
             mediaAssets = loaded_data["success"]["page"]["spaces"]["player"]["widget_wrappers"][0]["widget"]["data"]["player_config"]["media_asset"]
             tv_url = mediaAssets["fallback"]["content_url"]
-            parsed = urlparse(tv_url)
-            base_url = urlunparse(parsed._replace(query="", fragment="")).rsplit("/", 1)[0]
-            highest_media_url = f"{base_url}/media-7/index.m3u8"
-            print(highest_media_url)
-            download_playlist(
-              session,
-             highest_media_url,
-             "highest_resolution.m3u8"
-            )
-           
+            phone_url = mediaAssets["primary"]["content_url"] 
+            # Master playlist URL
+            master_url =phone_url
+            print(master_url)
+            download_mp4(master_url,"episode10.mp4")
             
-        
 
+            # session2 = requests.Session()
+            # response = session2.get(master_url, timeout=30)
+            # download_playlist(session2,master_url,"master.m3u8")
+            # response.raise_for_status()
+
+            # print("Master playlist:", response.status_code)
+            # download_playlist(session2,master_url.replace("master-phone.m3u8","media-6/index.m3u8"),"higestResoltionindex.m3u8")
+            # download_playlist(session2, master_url.replace("master-phone.m3u8","media-6/segment-0.ts"), "seg100.ts")
+          
+           
         except requests.exceptions.HTTPError as error:
             print("\nHTTP error:", error)
             print(response.text[:3000])
