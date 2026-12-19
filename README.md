@@ -94,7 +94,7 @@ Enter a Hotstar show URL such as `https://www.hotstar.com/in/shows/ramayana-dhar
 
 - `hotstar_token.txt` containing the authenticated user token.
 
-Downloaded files are written to the `episodes/` folder under the repository root.
+Downloaded files are written under `episodes/<show-slug>_<show-id>/Season_<number>/` in the repository root, keeping each show's seasons separate.
 
 ### HTML extraction
 

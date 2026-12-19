@@ -94,7 +94,13 @@ def build_show_api_url(show_url):
     )
 
 
-def load_episodes(show_url, season_number, headers):
+def _check_not_stopping(stop_event):
+    if stop_event and stop_event.is_set():
+        raise InterruptedError("The application is shutting down.")
+
+
+def load_episodes(show_url, season_number, headers, stop_event=None):
+    _check_not_stopping(stop_event)
     try:
         season_number = int(season_number)
     except (TypeError, ValueError):
@@ -106,16 +112,17 @@ def load_episodes(show_url, season_number, headers):
         session.headers.update(headers)
         response = session.get(build_show_api_url(show_url), timeout=30)
         response.raise_for_status()
+        _check_not_stopping(stop_event)
         seasons = get_seasons(response.json())
 
     if season_number > len(seasons):
         raise ValueError(
             f"Season number must be between 1 and {len(seasons)} for this show."
         )
-    return downloadEpisodes(seasons[season_number - 1], headers)
+    return downloadEpisodes(seasons[season_number - 1], headers, stop_event)
 
 
-def downloadEpisodes(season, headers=None):
+def downloadEpisodes(season, headers=None, stop_event=None):
     collected_episodes = []
     current_url = urljoin(BASE_API, season["tray_widget_url"].lstrip("/"))
     page_number = 0
@@ -124,12 +131,14 @@ def downloadEpisodes(season, headers=None):
         session.headers.update(headers or HEADERS)
 
         while current_url:
+            _check_not_stopping(stop_event)
             page_number += 1
             print(f"\nFetching {season['title']} page {page_number}...")
 
             response = session.get(current_url, timeout=30)
             print("Status:", response.status_code)
             response.raise_for_status()
+            _check_not_stopping(stop_event)
 
             response_data = response.json()
             widget_data = response_data["success"]["widget_wrapper"]["widget"]["data"]

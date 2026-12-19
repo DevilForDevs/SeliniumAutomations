@@ -7,6 +7,7 @@ import tkinter as tk
 import webbrowser
 from concurrent.futures import ThreadPoolExecutor
 from queue import Empty, Queue
+from threading import Event
 from tkinter import messagebox, ttk
 from urllib.parse import urlsplit
 
@@ -14,9 +15,12 @@ import m3u8
 import requests
 
 if __package__:
-    from .seasonsExtractor import load_episodes as fetch_season_episodes
+    from .seasonsExtractor import (
+        load_episodes as fetch_season_episodes,
+        parse_show_url,
+    )
 else:
-    from seasonsExtractor import load_episodes as fetch_season_episodes
+    from seasonsExtractor import load_episodes as fetch_season_episodes, parse_show_url
 
 BASE_DIR = os.path.dirname(
     sys.executable if getattr(sys, "frozen", False) else os.path.abspath(__file__)
@@ -111,8 +115,15 @@ def build_headers(user_token):
     }
 
 
-def episode_output_path(title):
-    return os.path.join(OUTPUT_DIR, title + ".ts")
+def season_output_dir(show_url, season_number):
+    show_name, show_id = parse_show_url(show_url)
+    return os.path.join(
+        OUTPUT_DIR, f"{show_name}_{show_id}", f"Season_{season_number}"
+    )
+
+
+def episode_output_path(title, output_dir=OUTPUT_DIR):
+    return os.path.join(output_dir, title + ".ts")
 
 
 def txt2filename(txt):
@@ -163,13 +174,20 @@ def txt2filename(txt):
     return normal_string
 
 
-def resolve_episode_stream_url(episode, headers):
+def _check_not_stopping(stop_event):
+    if stop_event and stop_event.is_set():
+        raise InterruptedError("The application is shutting down.")
+
+
+def resolve_episode_stream_url(episode, headers, stop_event=None):
+    _check_not_stopping(stop_event)
     url = "https://www.hotstar.com/api/internal/bff" + episode["pageUrl"]
 
     with requests.Session() as session:
         session.headers.update(headers)
         response = session.get(url, params=PARAMS, timeout=30)
         response.raise_for_status()
+        _check_not_stopping(stop_event)
         loaded_data = response.json()
 
     media_assets = loaded_data["success"]["page"]["spaces"]["player"][
@@ -213,18 +231,30 @@ def open_stream_url(stream_url):
     return "VLC"
 
 
-def download_episode(episode, headers, progress_callback=None):
+def download_episode(
+    episode, headers, progress_callback=None, output_dir=OUTPUT_DIR, stop_event=None
+):
+    _check_not_stopping(stop_event)
     title = txt2filename(episode["title"])
-    output_path = episode_output_path(title)
+    output_path = episode_output_path(title, output_dir)
     if os.path.isfile(output_path):
         return None
 
-    stream_url = resolve_episode_stream_url(episode, headers)
-    return download_stream(stream_url, title, progress_callback)
+    stream_url = resolve_episode_stream_url(episode, headers, stop_event)
+    return download_stream(
+        stream_url, title, progress_callback, output_dir, stop_event
+    )
 
 
-def download_stream(master_url, file_name, progress_callback=None):
-    output_path = episode_output_path(file_name)
+def download_stream(
+    master_url,
+    file_name,
+    progress_callback=None,
+    output_dir=OUTPUT_DIR,
+    stop_event=None,
+):
+    _check_not_stopping(stop_event)
+    output_path = episode_output_path(file_name, output_dir)
     if os.path.isfile(output_path):
         return None
 
@@ -239,6 +269,7 @@ def download_stream(master_url, file_name, progress_callback=None):
         )
         response = session.get(master_url, timeout=30)
         response.raise_for_status()
+        _check_not_stopping(stop_event)
         playlist = m3u8.loads(response.text, uri=response.url)
 
         best_stream = max(
@@ -251,20 +282,36 @@ def download_stream(master_url, file_name, progress_callback=None):
         if not best_stream:
             raise ValueError("No child playlists found.")
 
+        _check_not_stopping(stop_event)
         child_response = session.get(best_stream.absolute_uri, timeout=30)
         child_response.raise_for_status()
+        _check_not_stopping(stop_event)
         child_playlist = m3u8.loads(child_response.text, uri=child_response.url)
 
-        os.makedirs(OUTPUT_DIR, exist_ok=True)
+        os.makedirs(output_dir, exist_ok=True)
         total_segments = len(child_playlist.segments)
 
-        with open(output_path, "wb") as output_file:
-            for index, segment in enumerate(child_playlist.segments, 1):
-                segment_response = session.get(segment.absolute_uri, timeout=30)
-                segment_response.raise_for_status()
-                output_file.write(segment_response.content)
-                if progress_callback:
-                    progress_callback(f"Downloading segments {index}/{total_segments}")
+        try:
+            with open(output_path, "wb") as output_file:
+                for index, segment in enumerate(child_playlist.segments, 1):
+                    _check_not_stopping(stop_event)
+                    segment_response = session.get(segment.absolute_uri, timeout=30)
+                    segment_response.raise_for_status()
+                    _check_not_stopping(stop_event)
+                    output_file.write(segment_response.content)
+                    if progress_callback:
+                        progress_callback(
+                            f"Downloading segments {index}/{total_segments}"
+                        )
+                _check_not_stopping(stop_event)
+        except InterruptedError:
+            if os.path.isfile(output_path):
+                os.remove(output_path)
+            raise
+        except requests.RequestException:
+            if stop_event and stop_event.is_set() and os.path.isfile(output_path):
+                os.remove(output_path)
+            raise
 
     return output_path
 
@@ -274,6 +321,7 @@ class DownloaderApp:
         self.root = root
         self.episodes = episodes
         self.headers = headers
+        self.stop_event = Event()
         self.events = Queue()
         self.executor = None
         self.loading_executor = None
@@ -283,12 +331,14 @@ class DownloaderApp:
         self.playing_title = ""
         self.loading_show_url = ""
         self.loading_season_number = 0
+        self.output_dir = OUTPUT_DIR
         self.futures = {}
         self.completed = 0
         self.succeeded = 0
         self.skipped = 0
         self.failed = 0
 
+        root.protocol("WM_DELETE_WINDOW", self.close)
         root.title("Hotstar Episode Downloader")
         root.geometry("900x600")
         root.minsize(650, 400)
@@ -444,7 +494,9 @@ class DownloaderApp:
             episode = self.episodes[episode_number - 1]
             row_id = str(episode_number)
             title = episode.get("title", "Untitled")
-            output_exists = os.path.isfile(episode_output_path(title))
+            output_exists = os.path.isfile(
+                episode_output_path(txt2filename(title), self.output_dir)
+            )
             self.table.insert(
                 "",
                 "end",
@@ -467,7 +519,13 @@ class DownloaderApp:
                 max_workers=min(workers, len(pending), MAX_WORKERS)
             )
         for episode_number, episode in pending:
-            future = self.executor.submit(self._download_one, episode_number, episode)
+            future = self.executor.submit(
+                self._download_one,
+                episode_number,
+                episode,
+                self.output_dir,
+                self.stop_event,
+            )
             self.futures[future] = episode_number
 
         self.start_button.configure(state="disabled")
@@ -476,12 +534,35 @@ class DownloaderApp:
         )
         self.root.after(100, self._poll)
 
-    def _download_one(self, episode_number, episode):
+    def _download_one(self, episode_number, episode, output_dir, stop_event):
+        _check_not_stopping(stop_event)
+
         def report_progress(status):
+            _check_not_stopping(stop_event)
             self.events.put((episode_number, status))
 
         self.events.put((episode_number, "Looking up stream"))
-        return download_episode(episode, self.headers, report_progress)
+        return download_episode(
+            episode, self.headers, report_progress, output_dir, stop_event
+        )
+
+    def close(self):
+        self.stop_event.set()
+        for future in self.futures:
+            future.cancel()
+        for future in (self.loading_future, self.play_future):
+            if future:
+                future.cancel()
+
+        for executor in (
+            self.executor,
+            self.loading_executor,
+            self.play_executor,
+        ):
+            if executor:
+                executor.shutdown(wait=False)
+
+        self.root.destroy()
 
     def _poll(self):
         while True:
@@ -562,7 +643,11 @@ class DownloaderApp:
         self.status_var.set(f"Loading season {season_number} episodes...")
         self.loading_executor = ThreadPoolExecutor(max_workers=1)
         self.loading_future = self.loading_executor.submit(
-            fetch_season_episodes, show_url, season_number, self.headers
+            fetch_season_episodes,
+            show_url,
+            season_number,
+            self.headers,
+            self.stop_event,
         )
         self.root.after(100, self._poll_episode_load)
 
@@ -587,6 +672,9 @@ class DownloaderApp:
             return
 
         self.episodes = episodes
+        self.output_dir = season_output_dir(
+            self.loading_show_url, self.loading_season_number
+        )
         episode_count = len(episodes)
         self.start_var.set("1")
         self.end_var.set(str(max(1, min(20, episode_count))))
@@ -639,7 +727,7 @@ class DownloaderApp:
         self.status_var.set(f"Looking up stream for {self.playing_title}...")
         self.play_executor = ThreadPoolExecutor(max_workers=1)
         self.play_future = self.play_executor.submit(
-            resolve_episode_stream_url, episode, self.headers
+            resolve_episode_stream_url, episode, self.headers, self.stop_event
         )
         self.root.after(100, self._poll_play)
 
