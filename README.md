@@ -90,6 +90,10 @@ Run the episode downloader:
 python hotstar/HotStarDownloader.py
 ```
 
+The downloader remains launched from this script. Endpoint logic, GUI widgets,
+and shared path helpers are grouped under `hotstar/endpoints/`, `hotstar/widgets/`,
+and `hotstar/utils/`.
+
 Enter a Hotstar show URL such as `https://www.hotstar.com/in/shows/ramayana-dharma-gatha/1271714650`, provide a season number, and choose **Load episodes**. The downloader extracts the show slug and ID from the URL, then loads that season's episodes. Select an episode and choose **Play selected episode** to open its stream URL. MPD streams launch in VLC (which must be installed or available on `PATH`); other stream URLs open in the default browser. It also expects:
 
 - `hotstar_token.txt` containing the authenticated user token.
