@@ -90,6 +90,10 @@ Run the episode downloader:
 python hotstar/HotStarDownloader.py
 ```
 
+![Hotstar episode downloader](screenshots/hotstardownloder.png)
+
+![Hotstar token guide](screenshots/tokenguide.png)
+
 The downloader remains launched from this script. Endpoint logic, GUI widgets,
 and shared path helpers are grouped under `hotstar/endpoints/`, `hotstar/widgets/`,
 and `hotstar/utils/`.
