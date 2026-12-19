@@ -91,7 +91,7 @@ python hotstar/HotStarDownloader.py
 ```
 
 ![Hotstar episode downloader](screenshots/hotstardownloder.png)
-
+Token is required. To get token follow image below
 ![Hotstar token guide](screenshots/tokenguide.png)
 
 The downloader remains launched from this script. Endpoint logic, GUI widgets,
