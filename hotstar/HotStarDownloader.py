@@ -1,13 +1,22 @@
 import json
 import os
+import shutil
+import subprocess
 import sys
 import tkinter as tk
+import webbrowser
 from concurrent.futures import ThreadPoolExecutor
 from queue import Empty, Queue
 from tkinter import messagebox, ttk
+from urllib.parse import urlsplit
 
 import m3u8
 import requests
+
+if __package__:
+    from .seasonsExtractor import load_episodes as fetch_season_episodes
+else:
+    from seasonsExtractor import load_episodes as fetch_season_episodes
 
 BASE_DIR = os.path.dirname(
     sys.executable if getattr(sys, "frozen", False) else os.path.abspath(__file__)
@@ -57,27 +66,16 @@ USER_AGENT = (
 
 
 def load_inputs():
-    if not os.path.isfile(EPISODES_JSON):
-        raise FileNotFoundError(
-            f"{EPISODES_JSON} is missing. Place episodes.json next to this script "
-            "or in its parent folder."
-        )
     if not os.path.isfile(TOKEN_FILE):
         raise FileNotFoundError(
             f"{TOKEN_FILE} is missing. Place hotstar_token.txt next to "
-            "episodes.json."
         )
-
-    with open(EPISODES_JSON, "r", encoding="utf-8") as file:
-        episodes = json.load(file)
     with open(TOKEN_FILE, "r", encoding="utf-8") as file:
         user_token = file.read().strip()
 
-    if not isinstance(episodes, list):
-        raise ValueError("episodes.json must contain a list of episodes.")
     if not user_token:
         raise ValueError("hotstar_token.txt is empty.")
-    return episodes, user_token
+    return user_token
 
 
 def build_headers(user_token):
@@ -165,12 +163,7 @@ def txt2filename(txt):
     return normal_string
 
 
-def download_episode(episode, headers, progress_callback=None):
-    title = txt2filename(episode["title"])
-    output_path = episode_output_path(title)
-    if os.path.isfile(output_path):
-        return None
-
+def resolve_episode_stream_url(episode, headers):
     url = "https://www.hotstar.com/api/internal/bff" + episode["pageUrl"]
 
     with requests.Session() as session:
@@ -188,6 +181,45 @@ def download_episode(episode, headers, progress_callback=None):
     if not stream_url:
         raise ValueError("No playable URL found.")
 
+    return stream_url
+
+
+def open_stream_url(stream_url):
+    if not urlsplit(stream_url).path.lower().endswith(".mpd"):
+        if not webbrowser.open(stream_url):
+            raise RuntimeError("The default browser could not be opened.")
+        return "browser"
+
+    vlc_executable = shutil.which("vlc")
+    if not vlc_executable:
+        for program_files in (
+            os.environ.get("ProgramFiles"),
+            os.environ.get("ProgramFiles(x86)"),
+            os.environ.get("LOCALAPPDATA"),
+        ):
+            if not program_files:
+                continue
+            candidate = os.path.join(program_files, "VideoLAN", "VLC", "vlc.exe")
+            if os.path.isfile(candidate):
+                vlc_executable = candidate
+                break
+
+    if not vlc_executable:
+        raise FileNotFoundError(
+            "VLC was not found. Install VLC or add it to PATH to play MPD streams."
+        )
+
+    subprocess.Popen([vlc_executable, stream_url])
+    return "VLC"
+
+
+def download_episode(episode, headers, progress_callback=None):
+    title = txt2filename(episode["title"])
+    output_path = episode_output_path(title)
+    if os.path.isfile(output_path):
+        return None
+
+    stream_url = resolve_episode_stream_url(episode, headers)
     return download_stream(stream_url, title, progress_callback)
 
 
@@ -244,6 +276,13 @@ class DownloaderApp:
         self.headers = headers
         self.events = Queue()
         self.executor = None
+        self.loading_executor = None
+        self.loading_future = None
+        self.play_executor = None
+        self.play_future = None
+        self.playing_title = ""
+        self.loading_show_url = ""
+        self.loading_season_number = 0
         self.futures = {}
         self.completed = 0
         self.succeeded = 0
@@ -257,27 +296,49 @@ class DownloaderApp:
         controls = ttk.Frame(root, padding=10)
         controls.pack(fill="x")
 
+        ttk.Label(controls, text="Show URL:").grid(
+            row=1, column=0, sticky="w", pady=(10, 0)
+        )
+        self.show_url_var = tk.StringVar()
+        ttk.Entry(controls, textvariable=self.show_url_var, width=50).grid(
+            row=1, column=1, columnspan=5, sticky="w", pady=(10, 0)
+        )
+        self.load_button = ttk.Button(
+            controls, text="Load episodes", command=self.load_episodes
+        )
+        self.load_button.grid(row=1, column=6, sticky="e", pady=(10, 0))
+
+        ttk.Label(controls, text="Season number:").grid(
+            row=2, column=0, sticky="w", pady=(8, 0)
+        )
+        self.season_number_var = tk.StringVar()
+        ttk.Entry(controls, textvariable=self.season_number_var, width=8).grid(
+            row=2, column=1, sticky="w", pady=(8, 0)
+        )
+
         ttk.Label(controls, text="From episode:").grid(row=0, column=0, sticky="w")
         self.start_var = tk.StringVar(value="1")
-        ttk.Spinbox(
+        self.start_spinbox = ttk.Spinbox(
             controls,
             from_=1,
-            to=len(episodes),
+            to=max(1, len(episodes)),
             textvariable=self.start_var,
             width=8,
-        ).grid(row=0, column=1, padx=(5, 15))
+        )
+        self.start_spinbox.grid(row=0, column=1, padx=(5, 15))
 
         ttk.Label(controls, text="To episode:").grid(row=0, column=2, sticky="w")
-        self.end_var = tk.StringVar(value=str(min(10, len(episodes))))
-        ttk.Spinbox(
+        self.end_var = tk.StringVar(value=str(max(1, min(20, len(episodes)))))
+        self.end_spinbox = ttk.Spinbox(
             controls,
             from_=1,
-            to=len(episodes),
+            to=max(1, len(episodes)),
             textvariable=self.end_var,
             width=8,
-        ).grid(row=0, column=3, padx=(5, 15))
+        )
+        self.end_spinbox.grid(row=0, column=3, padx=(5, 15))
 
-        ttk.Label(controls, text="Concurrent downloads (max 10):").grid(
+        ttk.Label(controls, text="Concurrent downloads (max 20):").grid(
             row=0, column=4, sticky="w"
         )
         self.workers_var = tk.StringVar(value="10")
@@ -290,7 +351,10 @@ class DownloaderApp:
         ).grid(row=0, column=5, padx=(5, 15))
 
         self.start_button = ttk.Button(
-            controls, text="Start downloads", command=self.start_downloads
+            controls,
+            text="Start downloads",
+            command=self.start_downloads,
+            state="normal" if episodes else "disabled",
         )
         self.start_button.grid(row=0, column=6)
 
@@ -298,6 +362,15 @@ class DownloaderApp:
         ttk.Label(root, textvariable=self.status_var, padding=(10, 0)).pack(
             fill="x", anchor="w"
         )
+        action_frame = ttk.Frame(root, padding=(10, 0))
+        action_frame.pack(fill="x")
+        self.play_button = ttk.Button(
+            action_frame,
+            text="Play selected episode",
+            command=self.play_selected_episode,
+            state="disabled",
+        )
+        self.play_button.pack(side="right")
         self.progress = ttk.Progressbar(root, mode="determinate")
         self.progress.pack(fill="x", padx=10, pady=8)
 
@@ -318,10 +391,17 @@ class DownloaderApp:
             table_frame, orient="vertical", command=self.table.yview
         )
         self.table.configure(yscrollcommand=scrollbar.set)
+        self.table.bind("<<TreeviewSelect>>", self._on_episode_selected)
         self.table.pack(side="left", fill="both", expand=True)
         scrollbar.pack(side="right", fill="y")
 
     def start_downloads(self):
+        if not self.episodes:
+            messagebox.showerror(
+                "No episodes loaded", "Load episodes before starting downloads."
+            )
+            return
+
         try:
             start = int(self.start_var.get())
             end = int(self.end_var.get())
@@ -348,6 +428,7 @@ class DownloaderApp:
 
         for item in self.table.get_children():
             self.table.delete(item)
+        self.play_button.configure(state="disabled")
 
         selected = list(range(start, end + 1))
         self.progress.configure(maximum=len(selected), value=0)
@@ -448,6 +529,144 @@ class DownloaderApp:
                 f"{self.failed} failed"
             )
 
+    def load_episodes(self):
+        if self.futures or self.play_future:
+            messagebox.showerror(
+                "Downloads in progress",
+                "Wait for the current action to finish before loading "
+                "another season.",
+            )
+            return
+
+        show_url = self.show_url_var.get().strip()
+        try:
+            season_number = int(self.season_number_var.get())
+        except ValueError:
+            messagebox.showerror(
+                "Invalid season number", "Season number must be a positive integer."
+            )
+            return
+
+        if not show_url or season_number < 1:
+            messagebox.showerror(
+                "Invalid show details",
+                "Enter a Hotstar show URL and a positive season number.",
+            )
+            return
+
+        self.loading_show_url = show_url
+        self.loading_season_number = season_number
+        self.load_button.configure(state="disabled")
+        self.start_button.configure(state="disabled")
+        self.play_button.configure(state="disabled")
+        self.status_var.set(f"Loading season {season_number} episodes...")
+        self.loading_executor = ThreadPoolExecutor(max_workers=1)
+        self.loading_future = self.loading_executor.submit(
+            fetch_season_episodes, show_url, season_number, self.headers
+        )
+        self.root.after(100, self._poll_episode_load)
+
+    def _poll_episode_load(self):
+        if not self.loading_future.done():
+            self.root.after(100, self._poll_episode_load)
+            return
+
+        future = self.loading_future
+        self.loading_future = None
+        self.loading_executor.shutdown(wait=False)
+        self.loading_executor = None
+
+        try:
+            episodes = future.result()
+        except Exception as error:
+            self.status_var.set("Episode loading failed")
+            messagebox.showerror("Episode loading error", str(error))
+            self.load_button.configure(state="normal")
+            self.start_button.configure(state="normal" if self.episodes else "disabled")
+            self._on_episode_selected()
+            return
+
+        self.episodes = episodes
+        episode_count = len(episodes)
+        self.start_var.set("1")
+        self.end_var.set(str(max(1, min(20, episode_count))))
+        self.start_spinbox.configure(to=max(1, episode_count))
+        self.end_spinbox.configure(to=max(1, episode_count))
+        self.start_button.configure(state="normal" if episodes else "disabled")
+        self.load_button.configure(state="normal")
+        self.play_button.configure(state="disabled")
+
+        for item in self.table.get_children():
+            self.table.delete(item)
+        for episode_number, episode in enumerate(episodes, start=1):
+            self.table.insert(
+                "",
+                "end",
+                iid=str(episode_number),
+                values=(episode_number, episode["title"], "Ready"),
+            )
+
+        self.status_var.set(
+            f"{episode_count} episodes loaded for {self.loading_show_url}, "
+            f"season {self.loading_season_number}"
+        )
+
+    def _on_episode_selected(self, event=None):
+        can_play = bool(self.table.selection()) and not (
+            self.loading_future or self.play_future
+        )
+        self.play_button.configure(state="normal" if can_play else "disabled")
+
+    def play_selected_episode(self):
+        selection = self.table.selection()
+        if not selection:
+            return
+
+        try:
+            episode_number = int(selection[0])
+            if episode_number < 1:
+                raise ValueError
+            episode = self.episodes[episode_number - 1]
+        except (ValueError, IndexError):
+            messagebox.showerror(
+                "Unable to play episode", "Select a valid episode from the list."
+            )
+            return
+
+        self.playing_title = episode["title"]
+        self.play_button.configure(state="disabled")
+        self.load_button.configure(state="disabled")
+        self.status_var.set(f"Looking up stream for {self.playing_title}...")
+        self.play_executor = ThreadPoolExecutor(max_workers=1)
+        self.play_future = self.play_executor.submit(
+            resolve_episode_stream_url, episode, self.headers
+        )
+        self.root.after(100, self._poll_play)
+
+    def _poll_play(self):
+        if not self.play_future.done():
+            self.root.after(100, self._poll_play)
+            return
+
+        future = self.play_future
+        self.play_future = None
+        self.play_executor.shutdown(wait=False)
+        self.play_executor = None
+        self.load_button.configure(state="normal")
+
+        try:
+            stream_url = future.result()
+            player = open_stream_url(stream_url)
+        except Exception as error:
+            self.status_var.set("Unable to open episode stream")
+            messagebox.showerror("Play episode error", str(error))
+        else:
+            self.status_var.set(
+                f"Opened stream for {self.playing_title} in {player}"
+            )
+
+        self._on_episode_selected()
+
 
 def launch_gui(episodes, headers):
     root = tk.Tk()
@@ -457,7 +676,7 @@ def launch_gui(episodes, headers):
 
 def main():
     try:
-        episodes, user_token = load_inputs()
+        user_token = load_inputs()
         headers = build_headers(user_token)
     except (OSError, ValueError) as error:
         root = tk.Tk()
@@ -466,7 +685,7 @@ def main():
         root.destroy()
         return
 
-    launch_gui(episodes, headers)
+    launch_gui([], headers)
 
 
 if __name__ == "__main__":

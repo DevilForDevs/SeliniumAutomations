@@ -1,5 +1,5 @@
 import json
-from urllib.parse import urljoin
+from urllib.parse import quote, unquote, urljoin, urlsplit
 
 import requests
 
@@ -61,13 +61,67 @@ def get_seasons(data):
     ]
 
 
-def downloadEpisodes(season):
+def parse_show_url(show_url):
+    parsed_url = urlsplit(show_url.strip())
+    if parsed_url.scheme.lower() != "https" or parsed_url.hostname not in {
+        "hotstar.com",
+        "www.hotstar.com",
+    }:
+        raise ValueError("Enter a valid HTTPS Hotstar show URL.")
+
+    path_parts = [
+        unquote(part) for part in parsed_url.path.strip("/").split("/")
+    ]
+    if (
+        len(path_parts) != 4
+        or path_parts[:2] != ["in", "shows"]
+        or not path_parts[2]
+        or not path_parts[3].isdigit()
+    ):
+        raise ValueError(
+            "The URL must have this format: "
+            "https://www.hotstar.com/in/shows/show-name/show-id"
+        )
+
+    return path_parts[2], path_parts[3]
+
+
+def build_show_api_url(show_url):
+    show_name, show_id = parse_show_url(show_url)
+    return (
+        f"{BASE_API}v2/slugs/in/shows/"
+        f"{quote(show_name, safe='-')}/{quote(show_id, safe='')}"
+    )
+
+
+def load_episodes(show_url, season_number, headers):
+    try:
+        season_number = int(season_number)
+    except (TypeError, ValueError):
+        raise ValueError("Season number must be a positive integer.") from None
+    if season_number < 1:
+        raise ValueError("Season number must be a positive integer.")
+
+    with requests.Session() as session:
+        session.headers.update(headers)
+        response = session.get(build_show_api_url(show_url), timeout=30)
+        response.raise_for_status()
+        seasons = get_seasons(response.json())
+
+    if season_number > len(seasons):
+        raise ValueError(
+            f"Season number must be between 1 and {len(seasons)} for this show."
+        )
+    return downloadEpisodes(seasons[season_number - 1], headers)
+
+
+def downloadEpisodes(season, headers=None):
     collected_episodes = []
     current_url = urljoin(BASE_API, season["tray_widget_url"].lstrip("/"))
     page_number = 0
 
     with requests.Session() as session:
-        session.headers.update(HEADERS)
+        session.headers.update(headers or HEADERS)
 
         while current_url:
             page_number += 1
