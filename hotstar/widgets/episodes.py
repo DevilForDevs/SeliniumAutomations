@@ -77,7 +77,7 @@ class EpisodeMixin:
         )
         episode_count = len(episodes)
         self.start_var.set("1")
-        self.end_var.set(str(max(1, min(20, episode_count))))
+        self.end_var.set(str(max(1, episode_count)))
         self.start_spinbox.configure(to=max(1, episode_count))
         self.end_spinbox.configure(to=max(1, episode_count))
         self.start_button.configure(state="normal" if episodes else "disabled")

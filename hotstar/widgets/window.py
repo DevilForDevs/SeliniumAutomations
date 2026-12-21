@@ -2,9 +2,9 @@ import tkinter as tk
 from tkinter import ttk
 
 if __package__ and "." in __package__:
-    from ..endpoints.config import MAX_WORKERS
+    from ..endpoints.config import DEFAULT_WORKERS
 else:
-    from endpoints.config import MAX_WORKERS
+    from endpoints.config import DEFAULT_WORKERS
 
 
 class WindowMixin:
@@ -67,9 +67,7 @@ class WindowMixin:
         self.start_spinbox.grid(row=0, column=1, padx=(5, 15))
 
         ttk.Label(controls, text="To episode:").grid(row=0, column=2, sticky="w")
-        self.end_var = tk.StringVar(
-            value=str(max(1, min(20, len(self.episodes))))
-        )
+        self.end_var = tk.StringVar(value=str(max(1, len(self.episodes))))
         self.end_spinbox = ttk.Spinbox(
             controls,
             from_=1,
@@ -79,17 +77,13 @@ class WindowMixin:
         )
         self.end_spinbox.grid(row=0, column=3, padx=(5, 15))
 
-        ttk.Label(controls, text="Concurrent downloads (max 20):").grid(
+        ttk.Label(controls, text="Concurrent downloads:").grid(
             row=0, column=4, sticky="w"
         )
-        self.workers_var = tk.StringVar(value="10")
-        ttk.Spinbox(
-            controls,
-            from_=1,
-            to=MAX_WORKERS,
-            textvariable=self.workers_var,
-            width=5,
-        ).grid(row=0, column=5, padx=(5, 15))
+        self.workers_var = tk.StringVar(value=str(DEFAULT_WORKERS))
+        ttk.Entry(controls, textvariable=self.workers_var, width=8).grid(
+            row=0, column=5, padx=(5, 15)
+        )
 
         self.start_button = ttk.Button(
             controls,

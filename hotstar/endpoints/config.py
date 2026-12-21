@@ -14,7 +14,8 @@ DATA_DIR = (
 EPISODES_JSON = os.path.join(DATA_DIR, "episodes.json")
 TOKEN_FILE = os.path.join(DATA_DIR, "hotstar_token.txt")
 OUTPUT_DIR = os.path.join(PARENT_DIR, "episodes")
-MAX_WORKERS = 10
+DEFAULT_WORKERS = 10
+MAX_WORKERS = DEFAULT_WORKERS
 
 CLIENT_CAPABILITIES = {
     "ads": ["non_ssai"],

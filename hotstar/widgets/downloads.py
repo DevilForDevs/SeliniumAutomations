@@ -3,12 +3,10 @@ from concurrent.futures import ThreadPoolExecutor
 from tkinter import messagebox
 
 if __package__ and "." in __package__:
-    from ..endpoints.config import MAX_WORKERS
     from ..endpoints.media import download_episode
     from ..endpoints.streams import _check_not_stopping
     from ..utils.paths import episode_output_path, txt2filename
 else:
-    from endpoints.config import MAX_WORKERS
     from endpoints.media import download_episode
     from endpoints.streams import _check_not_stopping
     from utils.paths import episode_output_path, txt2filename
@@ -29,7 +27,7 @@ class DownloadMixin:
         except ValueError:
             messagebox.showerror(
                 "Invalid input",
-                "Episode numbers and workers must be integers.",
+                "Episode numbers and concurrent downloads must be integers.",
             )
             return
 
@@ -39,10 +37,10 @@ class DownloadMixin:
                 f"Choose an episode range from 1 to {len(self.episodes)}.",
             )
             return
-        if workers < 1 or workers > MAX_WORKERS:
+        if workers < 1:
             messagebox.showerror(
                 "Invalid worker count",
-                f"Concurrent downloads must be between 1 and {MAX_WORKERS}.",
+                "Concurrent downloads must be at least 1.",
             )
             return
 
@@ -85,7 +83,7 @@ class DownloadMixin:
         self.progress.configure(value=self.completed)
         if pending:
             self.executor = ThreadPoolExecutor(
-                max_workers=min(workers, len(pending), MAX_WORKERS)
+                max_workers=min(workers, len(pending))
             )
         for episode_number, episode in pending:
             future = self.executor.submit(
